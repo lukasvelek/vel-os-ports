@@ -44,7 +44,7 @@ build() {
 	expat=$root/expat/root/usr
 	lib="PREFIX=$inst NSSHARED=$tree/buildsystem HOST=${VELOS_ARCH:-x86_64}-velos BUILD=x86_64-linux-gnu AR=ar WARNFLAGS=-w Q=@"
 	host="PREFIX=$inst NSSHARED=$tree/buildsystem WARNFLAGS=-w Q=@"
-	make -j$JOBS -C $tree/nsgenbind install $host CC=cc DESTDIR=
+	make -j1 -C $tree/nsgenbind install $host CC=cc DESTDIR= # its lexer and parser rules race when run in parallel
 	export PATH=$inst/bin:$PATH
 	for l in libwapcaplet libparserutils libhubbub libdom libcss libnsbmp libnsgif libnsutils libutf8proc libnspsl libnslog libsvgtiny libnsfb; do
 		j=$JOBS; [ $l != libnslog ] || j=1 # its generated header has no rule of its own
