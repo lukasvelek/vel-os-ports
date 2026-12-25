@@ -20,7 +20,8 @@ make PREBUILT=release           # the ports from the packages built here; those 
 
 ## Changing something
 
-- **A port:** push it to `main` here, wait for the build, then in vel-os `git add ports` and commit.
+- **A port:** open a pull request here, merge it when its build has passed, wait for the build of `main`, then in vel-os check out that
+  commit in `ports`, `git add ports` and commit.
 - **Something in vel-os that ports are built from** (`user/wm.h`, the headers in `user/vui`, `tools/port.sh`, `tools/velos-cc`):
   push it to a branch of vel-os first, put its commit into `VELOS` here, then as above. Otherwise vel-os builds those ports
   itself, Qt and LLVM among them.
