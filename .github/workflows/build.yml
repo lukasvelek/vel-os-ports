@@ -1,0 +1,118 @@
+# Builds the ports with VEL OS's build system (at the commit in the file VELOS), tries them in VEL OS and, on main, publishes them
+# as the release build-<this commit>: a package repository signed with PORTS_KEY, which "make PREBUILT=release" takes them from.
+# Everything built is kept in a cache, and only ports that changed are built again. LLVM and Qt take hours: a run that ends early
+# keeps what it has, and running it again goes on from there.
+# Once: the secret PORTS_KEY (README.md).
+name: Build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: # one after the other: the next one starts from the cache of this one
+  group: build-${{ github.ref }}
+env:
+  DEBIAN_FRONTEND: noninteractive
+jobs:
+  # LLVM and the ports that do not need it, side by side. Each hands its part of build/ports to the
+  # job below, which builds the rest and whatever these did not finish: so only that one decides whether the run failed.
+  part:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: llvm
+            path: velos/build/ports/llvm
+          - part: base
+            path: |
+              velos/build/ports/*
+              !velos/build/ports/llvm
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    continue-on-error: true
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates # git first: without it checkout leaves no repository
+      - uses: actions/checkout@v4
+        with: { path: recipes }
+      - uses: ./recipes/.github/actions/velos
+      - uses: actions/cache/restore@v4
+        with: { path: velos/build/ports, key: ports-none, restore-keys: ports- }
+      - run: sh tools/ci-ports.sh 18000 ${{ matrix.part }}
+        working-directory: velos
+      - uses: actions/cache/save@v4
+        if: always()
+        with: { path: '${{ matrix.path }}', key: 'part-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}' }
+  ports:
+    needs: part
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 350
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+        with: { path: recipes }
+      - uses: ./recipes/.github/actions/velos
+      # the paths must be those above, to the letter: they are part of a cache's identity. Without both parts this stops
+      # here, before it could save a cache that lacks one
+      - uses: actions/cache/restore@v4
+        with:
+          path: velos/build/ports/llvm
+          key: part-llvm-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: part-llvm-${{ github.run_id }}-
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            velos/build/ports/*
+            !velos/build/ports/llvm
+          key: part-base-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: part-base-${{ github.run_id }}-
+          fail-on-cache-miss: true
+      - run: sh tools/ci-ports.sh 18000
+        working-directory: velos
+        id: build
+      - uses: actions/cache/save@v4
+        if: always() && steps.build.outcome != 'skipped'
+        with: { path: velos/build/ports, key: 'ports-${{ github.run_id }}-${{ github.run_attempt }}' }
+  publish:
+    needs: ports
+    if: ${{ !cancelled() && needs.ports.result == 'success' }}
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 180
+    permissions: { contents: write }
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@v4
+        with: { path: recipes }
+      - uses: ./recipes/.github/actions/velos
+      - uses: actions/cache/restore@v4
+        with:
+          path: velos/build/ports
+          key: ports-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ports-${{ github.run_id }}-
+          fail-on-cache-miss: true
+      - run: sh tools/ci-ports.sh 3600 # builds nothing: it gives the files of this checkout their old dates
+        working-directory: velos
+      - run: make -j"$(nproc)" && make test
+        working-directory: velos
+      - name: Publish
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        working-directory: velos
+        env:
+          PORTS_KEY: ${{ secrets.PORTS_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -n "$PORTS_KEY" ] && [ -f ports/key.pub ] || { echo "no PORTS_KEY or no key.pub yet: README.md, Once"; exit 1; }
+          umask 077; printf '%s\n' "$PORTS_KEY" > build/ports.key
+          [ "$(sh ports/pubkey.sh build/ports.key)" = "$(cat ports/key.pub)" ] || { echo "key.pub is not PORTS_KEY's public half"; exit 1; }
+          make ports-repo PORTS_KEY=build/ports.key
+          rm build/ports.key
+          gh release view "build-$GITHUB_SHA" -R "$GITHUB_REPOSITORY" > /dev/null 2>&1 || gh release create "build-$GITHUB_SHA" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Packages of $(echo "$GITHUB_SHA" | cut -c1-7)" --notes "For VEL OS's build: make PREBUILT=release. Built with vel-os $(cat ports/VELOS)." build/ports-repo/*
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: logs, path: 'velos/build/*.log' }
