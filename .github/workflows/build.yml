@@ -5,7 +5,7 @@
 # Once: the secret PORTS_KEY (README.md).
 name: Build
 on:
-  push:
+  push: { branches: [main] } # other branches are built as pull requests
   pull_request:
   workflow_dispatch:
 permissions:
