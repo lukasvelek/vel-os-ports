@@ -15,10 +15,13 @@ build() {
 	for t in flex bison gperf pkg-config perl xxd; do
 		command -v $t > /dev/null || { echo "netsurf: the host needs $t (DEVELOPMENT.md, the packages to install)" >&2; exit 1; }
 	done
-	[ -e patched ] && cmp -s patched $ports/velos.patch || {
-		[ ! -e patched ] || patch -R -s -p1 -d $tree < patched
+	patched=$tree/velos.patched # with the sources, which CI keeps when it empties build/
+	# sources from before that file was there
+	[ -e $patched ] || ! patch -R --dry-run -s -f -p1 -d $tree < $ports/velos.patch > /dev/null || cp $ports/velos.patch $patched
+	cmp -s $patched $ports/velos.patch || {
+		[ ! -e $patched ] || patch -R -s -p1 -d $tree < $patched
 		patch -s -p1 -d $tree < $ports/velos.patch
-		cp $ports/velos.patch patched
+		cp $ports/velos.patch $patched
 	}
 	cp -p $ports/velos.c $tree/libnsfb/src/surface/
 	cp -p $ports/velos_front.c $ports/velos_front.h $tree/netsurf/frontends/framebuffer/
