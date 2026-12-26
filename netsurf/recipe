@@ -1,9 +1,9 @@
 # NetSurf (M34a): /usr/bin/netsurf-fb, the web browser: its framebuffer front end in one window of wm, with tabs. The
 # tarball holds NetSurf's own libraries too (HTML, DOM, CSS, GIF, BMP, SVG), which only it uses, so they are built here
 # and linked in. JavaScript is Duktape's (ES5). The changes for VEL OS: velos.c is libnsfb's window (pixels, input),
-# velos_front.c the clipboard and downloads through libvui, velos.patch the tabs, address bar, typed text and fonts.
+# velos_front.c the clipboard and downloads through libvui, velos.patch the tabs, address bar, typed text, fonts and a crash.
 # The host needs flex, bison and gperf (its libraries' generated sources), pkg-config, perl, xxd and libpng's headers.
-version=3.11-1
+version=3.11-2
 depends="fonts-noto"
 desc="NetSurf, a web browser"
 url=https://download.netsurf-browser.org/netsurf/releases/source-full/netsurf-all-3.11.tar.gz
@@ -16,8 +16,7 @@ build() {
 		command -v $t > /dev/null || { echo "netsurf: the host needs $t (DEVELOPMENT.md, the packages to install)" >&2; exit 1; }
 	done
 	patched=$tree/velos.patched # with the sources, which CI keeps when it empties build/
-	# sources from before that file was there
-	[ -e $patched ] || ! patch -R --dry-run -s -f -p1 -d $tree < $ports/velos.patch > /dev/null || cp $ports/velos.patch $patched
+	[ -e $patched ] || [ ! -e patched ] || cp patched $patched # it was in build/ at first
 	cmp -s $patched $ports/velos.patch || {
 		[ ! -e $patched ] || patch -R -s -p1 -d $tree < $patched
 		patch -s -p1 -d $tree < $ports/velos.patch

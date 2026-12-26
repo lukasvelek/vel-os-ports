@@ -21,6 +21,17 @@
  
  # optional surface handlers
  SURFACE_HANDLER_$(NSFB_SDL_AVAILABLE) += sdl.c
+--- a/netsurf/content/fetchers/curl.c
++++ b/netsurf/content/fetchers/curl.c
+@@ -1426,6 +1426,8 @@
+ 			f->abort = true;
+ 		} else {
+ 			NSLOG(netsurf, DEBUG, "Immediate abort");
++			/* VEL OS: curl reports the progress once more, to a window that may be closed */
++			f->abort = true;
+ 			fetch_curl_stop(f);
+ 			fetch_free(f->fetch_handle);
+ 		}
 --- a/netsurf/frontends/framebuffer/Makefile
 +++ b/netsurf/frontends/framebuffer/Makefile
 @@ -173,7 +173,7 @@
