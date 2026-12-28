@@ -1,7 +1,7 @@
 # git: the one program, /usr/bin/git, whose built-in commands need no other files. Its own Makefile,
 # told it's on a plain unix: no Perl, Python, Tcl, translations, iconv, curl (no http remotes),
 # OpenSSL, threads or Unix sockets; its own regex. zlib is the zlib port's.
-version=2.49.1-1
+version=2.49.1-2
 desc="git, the version control system"
 url=https://www.kernel.org/pub/software/scm/git/git-2.49.1.tar.xz
 sha256=310831de967f1c8c5e8ff55f92807dea89f83dc3d3d2a5d16c209bd01a31def1
@@ -14,4 +14,7 @@ build() {
 		NO_PTHREADS=1 NO_UNIX_SOCKETS=1 NO_REGEX=1
 	mkdir -p $DESTDIR/usr/bin
 	strip -o $DESTDIR/usr/bin/git git
+	# clone, fetch and push start the other side by these names, for a repository on this machine too
+	ln -sf git $DESTDIR/usr/bin/git-upload-pack
+	ln -sf git $DESTDIR/usr/bin/git-receive-pack
 }
