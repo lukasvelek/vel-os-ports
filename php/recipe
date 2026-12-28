@@ -1,0 +1,33 @@
+# PHP 8.5: the command line program, with its built-in web server (php -S), extensions built in (no dlopen). No FPM or CGI.
+# Left out: the XML extensions (they want libxml2), mbstring's mb_ereg (oniguruma), intl (ICU), sockets (packet sockets and multicast,
+# which libc has no headers for; streams and curl are there), and both just-in-time compilers.
+version=8.5.14-1
+desc="PHP 8.5, the command line program"
+url=https://www.php.net/distributions/php-8.5.14.tar.xz
+sha256=1aa2b57cb65747377cb76c54c21780b6fb5b1906af431f8e2812e5ab3435e17e
+
+build() {
+	r=$(cd $DESTDIR/../.. && pwd)
+	use() { echo "-I$r/$1/root/usr/include"; }
+	lib() { echo "-L$r/$1/root/usr/lib"; }
+	# opcache's shared memory, which php -S wants: VEL OS gives 64 MB at most (SHM_MAX), and all of it at once
+	sed -i '/"opcache.memory_consumption"/s/"128"/"32"/' $tree/ext/opcache/zend_accelerator_module.c
+	# configure can't run what it compiles: pread and pwrite work, and ifunc compiles but doesn't link (PHP then picks its SSE and
+	# AVX functions through pointers)
+	args="--build=x86_64-linux-gnu --host=${VELOS_ARCH:-x86_64}-pc-linux-gnu --prefix=/usr --with-config-file-path=/etc/php
+		CC=velos-cc php_cv_func_pread=yes php_cv_func_pwrite=yes ax_cv_have_func_attribute_ifunc=no
+		--disable-cgi --disable-phpdbg --without-pear --disable-rpath --disable-opcache-jit --without-pcre-jit
+		--without-libxml --disable-dom --disable-simplexml --disable-xml --disable-xmlreader --disable-xmlwriter
+		--enable-mbstring --disable-mbregex --enable-pcntl
+		--with-openssl --with-zlib --with-curl --with-iconv=$r/libiconv/root/usr"
+	[ "$(cat configured 2>/dev/null)" = "$args" ] || {
+		ZLIB_CFLAGS=$(use zlib) ZLIB_LIBS="$(lib zlib) -lz" \
+		OPENSSL_CFLAGS=$(use openssl) OPENSSL_LIBS="$(lib openssl) -lssl -lcrypto" \
+		SQLITE_CFLAGS=$(use sqlite) SQLITE_LIBS="$(lib sqlite) -lsqlite3" \
+		CURL_CFLAGS=$(use curl) CURL_LIBS="$(lib curl) -lcurl $(lib mbedtls) -lmbedtls -lmbedx509 -lmbedcrypto $(lib zlib) -lz" CURL_FEATURES=SSL \
+		CFLAGS="-O2 -w" $tree/configure $args > configure.out && echo "$args" > configured; } || exit 1
+	make -j$JOBS cli > make.log 2>&1 || { grep -m20 "error:" make.log; exit 1; }
+	mkdir -p $DESTDIR/usr/bin $DESTDIR/etc/php
+	strip -o $DESTDIR/usr/bin/php sapi/cli/php
+	cp $ports/php.ini $DESTDIR/etc/php/
+}
