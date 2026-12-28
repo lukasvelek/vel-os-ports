@@ -1,20 +1,26 @@
-# git: the one program, /usr/bin/git, whose built-in commands need no other files. Its own Makefile,
-# told it's on a plain unix: no Perl, Python, Tcl, translations, iconv, curl (no http remotes),
-# OpenSSL, threads or Unix sockets; its own regex. zlib is the zlib port's.
-version=2.49.1-2
+# git: /usr/bin/git, whose built-in commands need no other files, and git-remote-http for http:// and https:// (libcurl and
+# TLS from the curl and mbedtls ports, linked in). Its own Makefile, told it's on a plain unix: no Perl, Python, Tcl,
+# translations, iconv, expat (no push over plain WebDAV), OpenSSL, threads or Unix sockets; its own regex. zlib is the zlib port's.
+version=2.49.1-3
 desc="git, the version control system"
 url=https://www.kernel.org/pub/software/scm/git/git-2.49.1.tar.xz
 sha256=310831de967f1c8c5e8ff55f92807dea89f83dc3d3d2a5d16c209bd01a31def1
 
 build() {
 	[ -f Makefile ] || cp -r $tree/. . # git builds only in its source tree: a copy
-	make -j$JOBS git CC=velos-cc AR=ar uname_S=VELOS uname_O=VELOS uname_M=x86_64 uname_R=1 uname_V=1 \
+	p=$DESTDIR/../..
+	m=$p/mbedtls/root/usr/lib
+	make -j$JOBS git git-remote-http CC=velos-cc AR=ar uname_S=VELOS uname_O=VELOS uname_M=x86_64 uname_R=1 uname_V=1 \
 		prefix=/usr ZLIB_PATH=$DESTDIR/../../zlib/root/usr CSPRNG_METHOD=getentropy \
-		NO_PERL=1 NO_PYTHON=1 NO_TCLTK=1 NO_GETTEXT=1 NO_ICONV=1 NO_CURL=1 NO_EXPAT=1 NO_OPENSSL=1 \
-		NO_PTHREADS=1 NO_UNIX_SOCKETS=1 NO_REGEX=1
-	mkdir -p $DESTDIR/usr/bin
+		NO_PERL=1 NO_PYTHON=1 NO_TCLTK=1 NO_GETTEXT=1 NO_ICONV=1 NO_EXPAT=1 NO_OPENSSL=1 \
+		NO_PTHREADS=1 NO_UNIX_SOCKETS=1 NO_REGEX=1 \
+		CURL_CONFIG=false CURL_CFLAGS="-I$p/curl/root/usr/include -DCURL_STATICLIB" \
+		CURL_LDFLAGS="$p/curl/root/usr/lib/libcurl.a $m/libmbedtls.a $m/libmbedx509.a $m/libmbedcrypto.a $p/zlib/root/usr/lib/libz.a"
+	mkdir -p $DESTDIR/usr/bin $DESTDIR/usr/libexec/git-core
 	strip -o $DESTDIR/usr/bin/git git
 	# clone, fetch and push start the other side by these names, for a repository on this machine too
 	ln -sf git $DESTDIR/usr/bin/git-upload-pack
 	ln -sf git $DESTDIR/usr/bin/git-receive-pack
+	strip -o $DESTDIR/usr/libexec/git-core/git-remote-http git-remote-http
+	ln -sf git-remote-http $DESTDIR/usr/libexec/git-core/git-remote-https
 }
