@@ -1,0 +1,93 @@
+#!/bin/sh
+# swiftapp: makes, builds and starts an app written in Swift, on VEL OS (the package swift-dev).
+#   swiftapp new NAME           a folder NAME with a small app in it: Package.swift, Sources/NAME/main.swift and Info
+#   swiftapp build              in that folder: builds NAME.app
+#   swiftapp run [ARGS...]      builds it and starts it; what it prints comes here
+#   swiftapp install            builds it and copies it to ~/Applications, where the dock and the search find it
+# A Ctrl click on an error's place (main.swift:3:5) in the terminal opens the editor there.
+set -eu
+swift=/compat/linux/opt/swift/usr/bin/swift-build
+fail() { echo "swiftapp: $*" >&2; exit 1; }
+usage() { sed -n '2,7s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+field() { sed -n "s/^$1=//p" Info | head -n 1; }
+
+new() {
+	name=$1
+	case $name in [!A-Za-z]*|*[!A-Za-z0-9_]*|'') fail "a name has letters, digits and _ only, and starts with a letter" ;; esac
+	[ ! -e "$name" ] || fail "$name is there already"
+	mkdir -p "$name/Sources/$name"
+	cat > "$name/Package.swift" <<X
+// swift-tools-version:6.0
+import PackageDescription
+
+let package = Package(
+    name: "$name",
+    dependencies: [.package(path: "/usr/share/swift/VelUI")],
+    targets: [.executableTarget(name: "$name", dependencies: ["VelUI"])])
+X
+	cat > "$name/Sources/$name/main.swift" <<X
+import VelUI
+
+guard let window = Window("$name") else { exit(1) }
+
+var presses = 0
+let label = window.root.label("Hello from Swift")
+window.root.button("Press me") {
+    presses += 1
+    label.set("Pressed \\(presses) times")
+}
+
+exit(window.run())
+X
+	# docs/DEVELOPMENT.md, "app bundles": permissions= takes network and files
+	cat > "$name/Info" <<X
+id=local.$(echo "$name" | tr 'A-Z_' 'a-z-')
+name=$name
+version=1.0
+exec=bin/$name
+types=
+permissions=
+X
+	printf '.build/\n*.app/\n' > "$name/.gitignore"
+	echo "Made $name. Next: cd $name, edit Sources/$name/main.swift, swiftapp run"
+}
+
+build() {
+	[ -f Package.swift ] && [ -f Info ] || fail "there is no Package.swift and Info here: go to the app's folder, or make one with swiftapp new NAME"
+	[ -x $swift ] || fail "the compiler is not there: sudo vpkg install swift-dev"
+	exec=$(field exec)
+	program=${exec#bin/}
+	case $program in ''|*/*) fail "Info needs a line exec=bin/NAME" ;; esac
+	echo "Building $program..."
+	mkdir -p .build
+	echo 0 > .build/status
+	# without a warning that every file gets and that means nothing here
+	{ PATH=/opt/swift/usr/bin:/usr/bin:/bin $swift --swift-sdks-path /opt/swift-sdk --swift-sdk velos --disable-sandbox -c release -Xlinker -s 2>&1 \
+		|| echo $? > .build/status; } | while IFS= read -r line; do
+		case $line in *"warning: libc not found for"*) ;; *) printf '%s\n' "$line" ;; esac
+	done
+	read -r status < .build/status
+	[ $status != 132 ] || fail "the compiler needs a processor with SSSE3, which this one is not"
+	[ $status = 0 ] || exit $status
+	[ -f ".build/release/$program" ] || fail "the package has no program $program, which Info names"
+	app=$program.app
+	rm -rf "${app:?}"
+	mkdir -p "$app/bin"
+	cp ".build/release/$program" "$app/bin/"
+	cp Info "$app/"
+	[ ! -d share ] || cp -R share "$app/"
+}
+
+case ${1:-} in
+new) [ $# = 2 ] || usage; new "$2" ;;
+build) [ $# = 1 ] || usage; build; echo "Built $app" ;;
+run) shift; build; exec "./$app/bin/$program" "$@" ;;
+install)
+	[ $# = 1 ] || usage
+	build
+	mkdir -p "$HOME/Applications"
+	rm -rf "$HOME/Applications/${app:?}"
+	cp -R "$app" "$HOME/Applications/"
+	echo "Installed $app in ~/Applications" ;;
+*) usage ;;
+esac

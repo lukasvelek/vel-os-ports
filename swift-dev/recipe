@@ -1,0 +1,74 @@
+# Swift on VEL OS itself (M49b): the prebuilt compiler and package manager for Linux, which run through the Linux layer (M50a), with the SDK of the
+# swift port and VelUI, and the command swiftapp. Never in the image: a package (make repo SWIFT_DEV=1, then vpkg install swift-dev; about 1 GB on
+# the disk). What the compiler needs of Linux is this build machine's own, which must be an Ubuntu 24.04 or later, or a Debian as new; with libc6-dev
+# and gcc for the Package.swift files, which are compiled for Linux and run there. It needs a processor with SSSE3.
+# vpkg refuses to install it over a tree of one's own in /compat/linux that has the same files.
+version=6.2-1
+desc="Swift compiler and package manager, and swiftapp, for writing apps on VEL OS"
+
+build() {
+	swift=$(cd ../../swift/build && pwd)
+	rm -rf "${DESTDIR:?}"/* "${tree:?}/licenses"
+	from=$swift/tool/usr r=$DESTDIR/compat/linux
+	to=$r/opt/swift/usr sdk=$r/opt/swift-sdk libs=usr/lib/x86_64-linux-gnu
+	mkdir -p $to/bin $to/lib/clang/17/lib/linux $to/lib/swift/host $r/bin $r/lib64 $r/$libs $tree/licenses $DESTDIR/usr/bin $DESTDIR/usr/share/swift
+
+	# the compiler: what a build runs. vpkg knows links within a directory only
+	for b in swift-frontend swift-driver swift-package clang-17 lld llvm-ar; do strip -o $to/bin/$b $from/bin/$b; done
+	for l in swiftc:swift-driver swift:swift-driver swift-autolink-extract:swift-frontend swift-build:swift-package swift-run:swift-package swift-test:swift-package \
+		clang:clang-17 clang++:clang-17 ld.lld:lld ld:lld; do ln -s ${l#*:} $to/bin/${l%:*}; done
+	cp -Rp $from/lib/clang/17/include $to/lib/clang/17/
+	cp -p $from/lib/clang/17/lib/linux/clang_rt.crt*-x86_64.o $from/lib/clang/17/lib/linux/libclang_rt.builtins-x86_64.a $to/lib/clang/17/lib/linux/
+	cp -Rp $to/lib/clang/17 $to/lib/swift/clang
+	cp -Rp $from/lib/swift/linux $from/lib/swift/pm $from/lib/swift/shims $to/lib/swift/
+	cp -Rp $from/lib/swift/host/compiler $from/lib/swift/host/plugins $to/lib/swift/host/
+	rm -f $to/lib/swift/host/compiler/lib_InternalSwiftScan.so # there is a link to it in host/, where the driver looks: the file itself goes there
+	cp -pL $from/lib/swift/host/*.so $to/lib/swift/host/ # and macros
+	cp -Rp $from/share $to/
+	find $to/lib/swift \( -name '*.so' -o -path '*/plugins/*' \) -type f -exec strip --strip-unneeded {} +
+
+	# lld and Foundation are linked with libxml2 but call it only for Windows manifests and XML files, which nothing here has
+	rm -f $to/lib/swift/linux/libxml2.so.2
+	for b in $from/bin/lld $from/bin/swift-package $from/lib/swift/linux/libFoundationXML.so; do readelf -W --dyn-syms $b; done \
+		| grep -o '\(xml\|html\)[A-Za-z0-9_]*@LIBXML2_[0-9.]*' | sort -u > xml
+	for v in $(sed 's/.*@//' xml | sort -u); do echo "$v { global: $(sed -n "s/@$v\$/;/p" xml | tr '\n' ' ') };"; done > xml.map
+	sed 's/@.*//; s/.*/void *&(void) { return 0; }/' xml > xml.c
+	cc -w -fno-builtin -shared -fPIC -Wl,-soname,libxml2.so.2 -Wl,--version-script=xml.map xml.c -o $r/$libs/libxml2.so.2
+
+	# the C library and the others they are linked with, at the paths where the loader looks, and each one's licence
+	licence() {
+		dpkg-query -S "*/$1" 2> /dev/null | grep -v '^diversion' | sed 's/:.*//; s/,.*//' | sort -u | head -3 | while read -r p; do
+			[ ! -f /usr/share/doc/$p/copyright ] || cp -L /usr/share/doc/$p/copyright $tree/licenses/$p
+		done
+	}
+	for b in $from/bin/swift-package $from/bin/swift-frontend $from/bin/swift-driver $from/bin/clang-17 $from/bin/lld $from/lib/swift/host/compiler/*.so /bin/dash; do
+		ldd $b 2> /dev/null || true
+	done | grep -o '=> \(/usr\)\{0,1\}/lib/x86_64-linux-gnu/[^ ]*' | sed 's/=> //' | sort -u > needed
+	while read -r l; do cp -L $l $r/$libs/ && licence $(basename $l); done < needed
+	cp -L /lib64/ld-linux-x86-64.so.2 $r/lib64/
+	cp -L /bin/dash $r/bin/sh && licence dash # for the SDK's linker script
+
+	# what compiling a Package.swift takes: the C library's headers, and what links a program
+	for p in libc6-dev linux-libc-dev; do
+		dpkg-query -L $p:amd64 | grep '^/usr/include/' | while read -r f; do [ -d $f ] || { mkdir -p $r$(dirname $f) && cp -L $f $r$f; }; done
+		cp -L /usr/share/doc/$p/copyright $tree/licenses/$p
+	done
+	for f in crt1.o Scrt1.o crti.o crtn.o libc.so libc_nonshared.a libm.so libmvec.so.1 libpthread.a libdl.a librt.a libutil.a; do cp -L /$libs/$f $r/$libs/; done
+	gcc=$(dirname $(realpath $(gcc -print-libgcc-file-name))) && mkdir -p $r$gcc
+	for f in crtbegin.o crtbeginS.o crtend.o crtendS.o libgcc.a libgcc_eh.a; do cp -L $gcc/$f $r$gcc/; done
+	ln -s libgcc_s.so.1 $r/$libs/libgcc_s.so && ln -s libstdc++.so.6 $r/$libs/libstdc++.so
+
+	# the SDK, with today's libvui
+	cp -Rp $swift/sdk $sdk
+	velos=$sdk/velos.artifactbundle/velos
+	sed -i "s|$swift/sdk|/opt/swift-sdk|g" $velos/toolset.json
+	sed -i 's|--ld-path=/usr/bin/ld.lld|--ld-path=/opt/swift/usr/bin/ld.lld|' $velos/bin/clang $velos/bin/clang++
+	cp -Rp $VELOS_SYSROOT/include/velos/. $velos/sysroot/usr/include/velos/
+	cp -p $VELOS_SYSROOT/lib/libvui.a $velos/sysroot/usr/lib/
+
+	mkdir $DESTDIR/usr/share/swift/VelUI
+	cp -Rp $VELOS_REPO/user/swift/VelUI/Package.swift $VELOS_REPO/user/swift/VelUI/Sources $DESTDIR/usr/share/swift/VelUI/
+	cp $ports/swiftapp $DESTDIR/usr/bin/ && chmod +x $DESTDIR/usr/bin/swiftapp
+	cp $swift/swift/LICENSE.txt $tree/licenses/swift
+	if find $DESTDIR -type l -lname '*/*' | grep .; then echo "swift-dev: vpkg takes no such links" >&2; return 1; fi
+}
