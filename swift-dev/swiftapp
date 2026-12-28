@@ -67,7 +67,7 @@ build() {
 		case $line in *"warning: libc not found for"*) ;; *) printf '%s\n' "$line" ;; esac
 	done
 	read -r status < .build/status
-	[ $status != 132 ] || fail "the compiler needs a processor with SSSE3, which this one is not"
+	[ $status != 132 ] || fail "the compiler needs a processor with SSSE3, which this one has not (in QEMU: -cpu qemu64,+ssse3 or -cpu max)"
 	[ $status = 0 ] || exit $status
 	[ -f ".build/release/$program" ] || fail "the package has no program $program, which Info names"
 	app=$program.app

@@ -21,6 +21,7 @@ build() {
 	cp -p $from/lib/clang/17/lib/linux/clang_rt.crt*-x86_64.o $from/lib/clang/17/lib/linux/libclang_rt.builtins-x86_64.a $to/lib/clang/17/lib/linux/
 	cp -Rp $to/lib/clang/17 $to/lib/swift/clang
 	cp -Rp $from/lib/swift/linux $from/lib/swift/pm $from/lib/swift/shims $to/lib/swift/
+	for d in dispatch os Block _FoundationCShims _foundation_unicode CoreFoundation apinotes; do cp -Rp $from/lib/swift/$d $to/lib/swift/; done # for plugins, which run here too
 	cp -Rp $from/lib/swift/host/compiler $from/lib/swift/host/plugins $to/lib/swift/host/
 	rm -f $to/lib/swift/host/compiler/lib_InternalSwiftScan.so # there is a link to it in host/, where the driver looks: the file itself goes there
 	cp -pL $from/lib/swift/host/*.so $to/lib/swift/host/ # and macros
