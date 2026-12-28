@@ -1,0 +1,17 @@
+# The calculator of user/swift (M49b) as an app bundle, and the pattern for other Swift apps. One with a repository of its own has url= and
+# commit= here and its sources in $tree; its Package.swift finds VelUI at ../VelUI. Only with make SWIFT_APPS=1: it needs the swift port.
+version=1.0-1
+desc="Calculator written in Swift"
+
+build() {
+	swift=$(cd ../../swift/build && pwd)
+	rm -rf $tree/VelUI $tree/Calculator
+	cp -Rp $VELOS_REPO/user/swift/VelUI $VELOS_REPO/user/swift/Calculator $VELOS_REPO/LICENSE $tree/
+	# today's libvui and its header, before the ones the SDK was built with
+	mkdir -p include stage/bin $DESTDIR/Applications
+	ln -sfn $VELOS_SYSROOT/include/velos include/velos
+	$swift/tool/usr/bin/swift build --package-path $tree/Calculator --scratch-path $PWD/out --swift-sdks-path $swift/sdk --swift-sdk velos \
+		-c release -j $JOBS -Xcc -I$PWD/include -Xlinker -L$VELOS_SYSROOT/lib
+	strip -o stage/bin/Calculator out/release/Calculator
+	sh $VELOS_REPO/tools/velapp stage $DESTDIR/Applications/SwiftCalculator.app org.velos.swift-calculator "Swift Calculator" ${version%-*} bin/Calculator
+}
