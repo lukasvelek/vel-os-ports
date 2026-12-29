@@ -1,0 +1,11 @@
+#!/bin/dash
+# Chromium (the package chromium), in a window of the desktop: chromium [address or its own options]
+app=/opt/chromium
+# without its sandbox a page could do all that the user can: rather no browser. (An older vpkg installs the helper without the right it needs)
+[ -u /compat/linux$app/chrome-sandbox ] || { echo "chromium: its sandbox is not installed: sudo vpkg update, remove chromium and install it again" >&2; exit 1; }
+export FONTCONFIG_FILE=$app/share/fonts.conf XDG_DATA_DIRS=$app/share
+# the time zone from Settings, else the system's: its file dialogs would show UTC
+[ -n "$TZ" ] || TZ=$(sed -n 's/^timezone=//p' "$HOME/.config/vel/settings" 2> /dev/null)
+export TZ="${TZ:-$(tail -n 1 /etc/localtime)}"
+# /dev/shm is not there: its shared memory goes to /tmp. There is no keyring for its passwords: they are in its own folder in ~/.config
+exec linux $app/chromium --ozone-platform=wayland --disable-dev-shm-usage --password-store=basic --no-default-browser-check "$@"
