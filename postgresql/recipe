@@ -10,15 +10,15 @@ build() {
 	o=$DESTDIR/../../openssl/root/usr
 	# no getifaddrs, and only half of the ioctls the other way needs: "samenet" in pg_hba.conf then means this machine
 	sed -i "s/^#elif defined(SIOCGIFCONF).*/#elif 0/; s/^#if.*SIOCGIFCONF.*/#if 0/" $tree/src/backend/libpq/ifaddr.c
-	# (LDFLAGS_SL: the OpenSSL in its shared libraries is not position-independent, which works for symbols they keep to themselves)
+	# (LDFLAGS_SL: the OpenSSL and zlib in its shared libraries are not position-independent, which works for symbols they keep to themselves)
 	# a check that libpq never ends the program, not meant for a static OpenSSL in it (which uses atexit)
 	sed -i 's/(filter solaris,$(PORTNAME))/(filter linux,$(PORTNAME))/' $tree/src/interfaces/libpq/Makefile
 	args="--build=x86_64-linux-gnu --host=${VELOS_ARCH:-x86_64}-elf --prefix=/usr --sysconfdir=/etc/postgresql --with-template=linux CC=velos-cc
 		--with-ssl=openssl --without-icu --without-readline --disable-rpath PORTNAME=linux LDFLAGS_EX_BE=-Wl,--export-dynamic
-		LDFLAGS_SL=-Wl,--exclude-libs,libssl.a:libcrypto.a"
+		LDFLAGS_SL=-Wl,--exclude-libs,libssl.a:libcrypto.a:libz.a"
 	[ "$(cat configured 2>/dev/null)" = "$args" ] || { CPPFLAGS="-I$z/include -I$o/include" LDFLAGS="-L$z/lib -L$o/lib" $tree/configure $args > configure.out && echo "$args" > configured; }
 	unset MAKELEVEL # it makes its generated headers only when it is the first make
-	make -j$JOBS world-bin > make.log 2>&1 || { grep -m20 "error" make.log; exit 1; }
+	make -j$JOBS world-bin > make.log 2>&1 || { grep -m20 -E "error:|Error [0-9]|must not" make.log; exit 1; }
 	make install-world-bin DESTDIR=$DESTDIR > /dev/null
 	i=$DESTDIR/usr/include
 	mkdir -p $i/keep/libpq
