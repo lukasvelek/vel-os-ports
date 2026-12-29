@@ -1,0 +1,99 @@
+# Chromium for VEL OS (M50c, M38b): Debian's own build, which runs through the Linux layer with its own sandbox. Never in the image: a package
+# (make repo CHROMIUM=1, then vpkg install chromium). The build machine must be an Ubuntu or a Debian: apt fetches and checks the packages.
+# It stands on its own in /compat/linux/opt/chromium, its C library included, so it goes next to swift-dev and to a Linux tree of one's own.
+# A new version, which a browser needs often: a later time in snapshot=, and in version= what the build then says it found.
+# shortcut: x86_64 only; Debian has it for ARM too, take that when VEL OS's Linux layer has been tried with it there
+version=156.0.8078.159-1
+desc="Chromium, the web browser for sites that the small one can't show"
+snapshot=20261227T000000Z
+setuid=compat/linux/opt/chromium/chrome-sandbox
+
+build() {
+	[ "${VELOS_ARCH:-x86_64}" = x86_64 ] || { echo "chromium: x86_64 only" >&2; return 1; }
+	rm -rf "${DESTDIR:?}"/* "${tree:?}/licenses" debian
+	lib=usr/lib/x86_64-linux-gnu from=$PWD/debian to=$DESTDIR/compat/linux/opt/chromium site=https://snapshot.debian.org/archive
+	mkdir -p debian debs/partial lists/partial key $to/lib $to/share/glib-2.0/schemas $to/share/mime $to/share/fonts $tree/licenses $DESTDIR/usr/bin $DESTDIR/usr/share/apps
+
+	# Debian's keys, by their checksum; then apt checks everything else with them
+	keys=debian-archive-keyring_2025.1_all.deb
+	[ -f $keys ] || curl -fL -o $keys $site/debian/$snapshot/pool/main/d/debian-archive-keyring/$keys
+	echo "9ea7778e443144ca490668737a8ab22dd3e748bb99e805e22ec055abeb3c7fac  $keys" | sha256sum -c --quiet
+	dpkg-deb -x $keys key
+	for a in "debian/$snapshot trixie" "debian-security/$snapshot trixie-security"; do
+		echo "deb [arch=amd64 check-valid-until=no signed-by=$PWD/key/usr/share/keyrings/debian-archive-keyring.gpg] $site/$a main"
+	done > sources.list
+	cat > apt.conf <<-END
+		Dir::Etc::sourcelist "$PWD/sources.list";
+		Dir::Etc::sourceparts "/dev/null";
+		Dir::State::lists "$PWD/lists";
+		Dir::State::status "/dev/null";
+		Dir::Cache "$PWD";
+		Dir::Cache::archives "$PWD/debs";
+		APT::Architecture "amd64";
+		APT::Architectures "amd64";
+		APT::Install-Recommends "false";
+		Acquire::Retries "5";
+		Debug::NoLocking "1";
+	END
+	export APT_CONFIG=$PWD/apt.conf
+	apt-get update
+	packages="chromium chromium-sandbox fonts-liberation patchelf"
+	apt-get install -y --download-only $packages
+	# (apt names only what it has yet to fetch, so the list of all comes from an empty folder)
+	mkdir -p none/partial
+	apt-get install -y --print-uris -o Dir::Cache::archives="$PWD/none" $packages | sed -n "s/^'[^']*' \([^ ]*\.deb\) .*/\1/p" > list
+	grep -q "^chromium_${version%-*}-" list || { echo "chromium: version= is not what $snapshot has: $(grep '^chromium_' list)" >&2; return 1; }
+	while read -r deb; do dpkg-deb --fsys-tarfile debs/$deb | tar -C debian -x --keep-directory-symlink --no-same-owner; done < list
+	unset APT_CONFIG
+
+	cp -p debian/usr/lib/chromium/* $to/ 2> /dev/null || true # its files; the folder with the languages next
+	cp -Rp debian/usr/lib/chromium/locales $to/
+	rm -f $to/libVkLayer_khronos_validation.so $to/libVkICD_mock_icd.so $to/*.TOC # for its own developers
+
+	# every library that it is linked with, and what it opens by name: GTK for the file dialogs, NSS's modules
+	find_lib() { for d in $lib $lib/nss $lib/pulseaudio usr/lib64; do [ ! -e "$from/$d/$1" ] || { echo "$from/$d/$1"; return; }; done; }
+	needed() { readelf -d "$1" 2> /dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'; }
+	{ for f in $to/chromium $to/chrome-sandbox $to/chrome_crashpad_handler $to/*.so*; do needed $f; done
+	  printf '%s\n' libgtk-3.so.0 libsoftokn3.so libfreebl3.so libfreeblpriv3.so libnssckbi.so ld-linux-x86-64.so.2; } | sort -u > todo
+	while [ -s todo ]; do
+		while read -r l; do
+			[ ! -e $to/lib/$l ] && [ ! -e $to/$l ] || continue
+			f=$(find_lib $l)
+			[ -n "$f" ] || { echo "chromium: no $l" >&2; return 1; }
+			cp -L $f $to/lib/$l
+			needed $f >> next
+		done < todo
+		sort -u next > todo 2> /dev/null || : > todo
+		rm -f next
+	done
+
+	# they are looked for there and nowhere else. (An rpath, not LD_LIBRARY_PATH: a setuid program, the sandbox's, takes none)
+	patchelf() { debian/usr/lib64/ld-linux-x86-64.so.2 --library-path $from/$lib debian/usr/bin/patchelf "$@"; }
+	for f in $to/lib/*; do
+		! readelf -d $f | grep -q 'R.*PATH' || patchelf --remove-rpath $f
+	done
+	for f in chromium chrome-sandbox chrome_crashpad_handler; do
+		patchelf --set-interpreter /opt/chromium/lib/ld-linux-x86-64.so.2 --force-rpath --set-rpath /opt/chromium/lib $to/$f
+	done
+
+	# GTK stops the program that opens a file dialog without its settings' descriptions, or without the list of file types: it doesn't
+	# know its own icons for pictures then
+	cp debian/usr/share/glib-2.0/schemas/org.gtk.Settings.* $to/share/glib-2.0/schemas/
+	debian/usr/lib64/ld-linux-x86-64.so.2 --library-path $from/$lib debian/$lib/glib-2.0/glib-compile-schemas $to/share/glib-2.0/schemas
+	debian/usr/lib64/ld-linux-x86-64.so.2 --library-path $from/$lib debian/usr/bin/update-mime-database debian/usr/share/mime
+	cp debian/usr/share/mime/mime.cache $to/share/mime/
+	cp -L debian/usr/share/fonts/truetype/liberation/*.ttf $to/share/fonts/ # as wide as Arial, Times and Courier, which pages ask for
+	# the keyboards: no window without them. Chromium takes no XKB_CONFIG_ROOT, so the path in its copy of libxkbcommon and in GTK's is
+	# written over (one letter shorter)
+	cp -RpL debian/usr/share/X11/xkb $to/
+	for f in $to/chromium $to/lib/libxkbcommon.so.0; do
+		sed -i 's|/usr/share/X11/xkb\x00|/opt/chromium/xkb\x00\x00|' $f
+		grep -q /opt/chromium/xkb $f || { echo "chromium: $f has another path for the keyboards" >&2; return 1; }
+	done
+	cp $ports/fonts.conf $to/share/
+	cp $ports/chromium $DESTDIR/usr/bin/ && chmod +x $DESTDIR/usr/bin/chromium
+	printf 'Name=Chromium\nExec=/usr/bin/chromium\n' > $DESTDIR/usr/share/apps/chromium
+
+	for d in debian/usr/share/doc/*/copyright; do p=${d%/copyright}; cp -L $d $tree/licenses/${p##*/}; done
+	if find $DESTDIR -type l | grep .; then echo "chromium: no links here" >&2; return 1; fi
+}
