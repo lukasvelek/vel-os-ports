@@ -1,19 +1,30 @@
-# PostgreSQL 17: server, initdb, psql and pg_dump. No ICU, readline, LLVM or TLS. Its semaphores are unnamed POSIX ones in shared memory (M45b).
-version=17.6-1
+# PostgreSQL 17: server, initdb, psql and pg_dump, and libpq (also static, with its headers, for PHP). TLS from the openssl port. No ICU,
+# readline or LLVM. Its semaphores are unnamed POSIX ones in shared memory (M45b).
+version=17.6-2
 desc="PostgreSQL, a database server"
 url=https://ftp.postgresql.org/pub/source/v17.6/postgresql-17.6.tar.bz2
 sha256=e0630a3600aea27511715563259ec2111cd5f4353a4b040e0be827f94cd7a8b0
 
 build() {
 	z=$DESTDIR/../../zlib/root/usr
+	o=$DESTDIR/../../openssl/root/usr
 	# no getifaddrs, and only half of the ioctls the other way needs: "samenet" in pg_hba.conf then means this machine
 	sed -i "s/^#elif defined(SIOCGIFCONF).*/#elif 0/; s/^#if.*SIOCGIFCONF.*/#if 0/" $tree/src/backend/libpq/ifaddr.c
+	# (LDFLAGS_SL: the OpenSSL in its shared libraries is not position-independent, which works for symbols they keep to themselves)
+	# a check that libpq never ends the program, not meant for a static OpenSSL in it (which uses atexit)
+	sed -i 's/(filter solaris,$(PORTNAME))/(filter linux,$(PORTNAME))/' $tree/src/interfaces/libpq/Makefile
 	args="--build=x86_64-linux-gnu --host=${VELOS_ARCH:-x86_64}-elf --prefix=/usr --sysconfdir=/etc/postgresql --with-template=linux CC=velos-cc
-		--without-icu --without-readline --disable-rpath PORTNAME=linux LDFLAGS_EX_BE=-Wl,--export-dynamic"
-	[ "$(cat configured 2>/dev/null)" = "$args" ] || { CPPFLAGS=-I$z/include LDFLAGS=-L$z/lib $tree/configure $args > configure.out && echo "$args" > configured; }
+		--with-ssl=openssl --without-icu --without-readline --disable-rpath PORTNAME=linux LDFLAGS_EX_BE=-Wl,--export-dynamic
+		LDFLAGS_SL=-Wl,--exclude-libs,libssl.a:libcrypto.a"
+	[ "$(cat configured 2>/dev/null)" = "$args" ] || { CPPFLAGS="-I$z/include -I$o/include" LDFLAGS="-L$z/lib -L$o/lib" $tree/configure $args > configure.out && echo "$args" > configured; }
 	unset MAKELEVEL # it makes its generated headers only when it is the first make
 	make -j$JOBS world-bin > make.log 2>&1 || { grep -m20 "error" make.log; exit 1; }
 	make install-world-bin DESTDIR=$DESTDIR > /dev/null
-	rm -rf $DESTDIR/usr/include $DESTDIR/usr/lib/*.a
+	i=$DESTDIR/usr/include
+	mkdir -p $i/keep/libpq
+	mv $i/libpq-fe.h $i/libpq-events.h $i/postgres_ext.h $i/pg_config.h $i/pg_config_ext.h $i/keep/
+	mv $i/libpq/libpq-fs.h $i/keep/libpq/
+	mv $i/keep $DESTDIR/usr/include.keep && rm -rf $i && mv $DESTDIR/usr/include.keep $i
+	find $DESTDIR/usr/lib -maxdepth 1 -name '*.a' ! -name libpq.a ! -name libpgcommon_shlib.a ! -name libpgport_shlib.a -exec rm {} +
 	find $DESTDIR/usr/bin -type f -exec strip {} + 2>/dev/null || true
 }

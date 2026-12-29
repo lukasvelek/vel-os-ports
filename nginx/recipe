@@ -1,5 +1,6 @@
-# nginx 1.28 (stable): a web server with TLS (the openssl port's), gzip and proxying. No rewrite module: it wants PCRE.
-version=1.28.0-1
+# nginx 1.28 (stable): a web server with TLS (the openssl port's), gzip, proxying, FastCGI (for php-fpm), and rewriting and regular expressions
+# (the pcre2 port's).
+version=1.28.0-2
 desc="nginx, a web server"
 url=https://nginx.org/download/nginx-1.28.0.tar.gz
 sha256=c6b5c6b086c0df9d3ca3ff5e084c1d0ef909e6038279c71c1c3e985f576ff76a
@@ -19,13 +20,13 @@ build() {
 		--conf-path=/etc/nginx/nginx.conf --pid-path=/run/nginx.pid --lock-path=/run/nginx.lock
 		--error-log-path=/var/log/nginx/error.log --http-log-path=/var/log/nginx/access.log
 		--http-client-body-temp-path=/var/cache/nginx/body --http-proxy-temp-path=/var/cache/nginx/proxy
-		--without-http_rewrite_module --without-http_fastcgi_module --without-http_uwsgi_module --without-http_scgi_module
+		--http-fastcgi-temp-path=/var/cache/nginx/fastcgi --without-http_uwsgi_module --without-http_scgi_module
 		--without-http_grpc_module --with-http_ssl_module --with-http_v2_module --without-select_module --with-poll_module --user=root --group=root"
-	[ "$(cat configured 2>/dev/null)" = "$args" ] || { ./configure $args --with-cc-opt="-O2 -w -fPIE -I$r/openssl/root/usr/include -I$r/zlib/root/usr/include" \
-		--with-ld-opt="-L$r/openssl/root/usr/lib -L$r/zlib/root/usr/lib" > configure.log && echo "$args" > configured; }
+	[ "$(cat configured 2>/dev/null)" = "$args" ] || { ./configure $args --with-cc-opt="-O2 -w -fPIE -I$r/openssl/root/usr/include -I$r/zlib/root/usr/include -I$r/pcre2/root/usr/include" \
+		--with-ld-opt="-L$r/openssl/root/usr/lib -L$r/zlib/root/usr/lib -L$r/pcre2/root/usr/lib" > configure.log && echo "$args" > configured; }
 	make -j$JOBS > /dev/null
 	mkdir -p $DESTDIR/usr/sbin $DESTDIR/etc/nginx $DESTDIR/usr/share/nginx/html $DESTDIR/var/log/nginx $DESTDIR/var/cache/nginx
 	strip -o $DESTDIR/usr/sbin/nginx objs/nginx
-	cp conf/nginx.conf conf/mime.types $DESTDIR/etc/nginx/
+	cp conf/nginx.conf conf/mime.types conf/fastcgi_params conf/fastcgi.conf $DESTDIR/etc/nginx/
 	cp html/*.html $DESTDIR/usr/share/nginx/html/
 }
