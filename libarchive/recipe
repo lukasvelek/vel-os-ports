@@ -1,0 +1,17 @@
+# libarchive: bsdtar, for ZIP archives in Files and Archives (the program only; no library package yet). It reads and writes zip
+# and tar, plain or with gzip; no ACLs, xattrs or encryption.
+version=3.8.12-1
+desc="bsdtar, tar and zip archives"
+url=https://github.com/libarchive/libarchive/releases/download/v3.8.12/libarchive-3.8.12.tar.xz
+sha256=eee4c0cd98fd69ca77fa1d8aaca8fc5ecbb93551f3f577ab4fa81cee86faa950
+
+build() {
+	z=$(cd $DESTDIR/../../zlib/root/usr && pwd)
+	args="--host=${VELOS_ARCH:-x86_64}-elf --prefix=/usr CC=velos-cc CPPFLAGS=-I$z/include LDFLAGS=-L$z/lib --disable-shared --enable-static
+		--disable-bsdcat --disable-bsdcpio --disable-bsdunzip --disable-acl --disable-xattr --without-bz2lib --without-libb2 --without-iconv
+		--without-lz4 --without-zstd --without-lzma --without-cng --without-openssl --without-xml2 --without-expat"
+	[ "$(cat configured 2>/dev/null)" = "$args" ] || { $tree/configure $args && echo "$args" > configured; }
+	make -j$JOBS bsdtar
+	mkdir -p $DESTDIR/usr/bin
+	strip -o $DESTDIR/usr/bin/bsdtar bsdtar
+}
